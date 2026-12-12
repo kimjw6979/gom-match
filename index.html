@@ -1660,8 +1660,8 @@
                 const excludedNames = excluded.map(p => `${p.rawName}(${p.score.toFixed(1)})`).join(', ');
                 alertHtml += `
                     <div class="alert-box alert-warning">
-                        ⚠️ <strong>인원 조정:</strong> 각 팀 인원을 ${targetSize}명으로 맞추기 위해 가장 점수가 낮은 ${remainder}명을 제외합니다.
-                        <span class="alert-sub">제외 명단: ${excludedNames}</span>
+                        🎲 <strong>깍두기 선정:</strong> 각 팀 인원을 ${targetSize}명으로 맞추기 위해 에버리지가 가장 낮은 ${remainder}명이 깍두기로 배정됩니다. (팀 점수 제외 · 빈 레인 자동 합류)
+                        <span class="alert-sub">깍두기 명단: ${excludedNames}</span>
                     </div>`;
             }
             showAlertBanner(alertHtml);
@@ -1769,7 +1769,8 @@
                     cleanName: m.cleanName,
                     isFemale: m.isFemale,
                     score: m.score,
-                    teamIdx: tIdx
+                    teamIdx: tIdx,
+                    isKkakdugi: false
                 })));
                 if (teamLaneMap[tIdx].length > 0) {
                     players.forEach((p, i) => {
@@ -1777,6 +1778,28 @@
                         lanes[laneIdx].push(p);
                     });
                 }
+            });
+
+            // 깍두기 인원은 인원이 가장 적은 레인에 자동 합류 (팀 점수에서는 제외)
+            excluded.forEach(m => {
+                let minLen = Infinity;
+                let targetLaneIdx = 0;
+                for (let i = 0; i < lanes.length; i++) {
+                    if (lanes[i].length < minLen) {
+                        minLen = lanes[i].length;
+                        targetLaneIdx = i;
+                    }
+                }
+                m.assignedLane = targetLaneIdx + 1;
+                lanes[targetLaneIdx].push({
+                    label: `[깍두기] ${m.rawName}`,
+                    rawName: m.rawName,
+                    cleanName: m.cleanName,
+                    isFemale: m.isFemale,
+                    score: m.score,
+                    teamIdx: -1,
+                    isKkakdugi: true
+                });
             });
 
             appState.currentResult = {
@@ -3202,6 +3225,14 @@
             res.lanes.forEach((lane, idx) => {
                 const itemsHtml = lane.length > 0
                     ? lane.map(p => {
+                        if (p.isKkakdugi || p.teamIdx === -1) {
+                            return `
+                                <li class="lane-item" style="background:#fffbeb;border-color:#fcd34d;">
+                                    <span class="lane-tag" style="background:#fef3c7;color:#b45309;">깍두기</span>
+                                    <span style="color:#b45309;font-weight:700;">${p.rawName}</span>
+                                </li>
+                            `;
+                        }
                         const theme = TEAM_THEMES[p.teamIdx];
                         return `
                             <li class="lane-item">
@@ -3249,7 +3280,7 @@
 
             if (res.excluded && res.excluded.length > 0) {
                 lines.push('');
-                lines.push(`⚠️ 인원 조정 제외: ${res.excluded.map(p => `${p.rawName}(${p.score.toFixed(1)})`).join(', ')}`);
+                lines.push(`🎲 [깍두기] ${res.excluded.map(p => `${p.rawName}${p.assignedLane ? ` (레인 ${p.assignedLane} 합류)` : ''}`).join(', ')}`);
             }
 
             lines.push('');
@@ -3322,11 +3353,14 @@
                     const teamBSumRows = [];
                     let overflowPlayers = 0;
 
+                    const kkakdugiFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFEDD5' } };
+
                     for (let laneIdx = 0; laneIdx < maxLanesInSheet; laneIdx++) {
                         const startRow = 8 + laneIdx * 4; // 8, 12, 16, 20, 24, 28, 32, 36
                         const sumRow = startRow + 3;      // 11, 15, 19, 23, 27, 31, 35, 39
                         const lane = res.lanes[laneIdx] || [];
-                        const teamIdx = lane.length > 0 ? lane[0].teamIdx : (laneIdx % 2);
+                        const firstTeamPlayer = lane.find(p => !p.isKkakdugi && p.teamIdx >= 0);
+                        const teamIdx = firstTeamPlayer ? firstTeamPlayer.teamIdx : (laneIdx % 2);
                         const teamCode = teamCodes[teamIdx] || 'A';
 
                         if (teamIdx === 0) teamASumRows.push(sumRow);
@@ -3338,6 +3372,8 @@
                         if (lane.length > 3) {
                             overflowPlayers += (lane.length - 3);
                         }
+
+                        const includedRows = [];
 
                         // 선수 3명 입력 (D:에버, E:이름, F:1st, G:2nd, H:3rd, I:핸디, J:합계, K:평균, L:▲▼)
                         for (let slot = 0; slot < 3; slot++) {
@@ -3356,11 +3392,24 @@
 
                             if (player) {
                                 avgCell.value = Math.round(player.score);
-                                nameCell.value = player.cleanName;
+                                nameCell.value = player.cleanName; // 깍두기도 순수 이름만 입력
                                 g1Cell.value = null;
                                 g2Cell.value = null;
                                 g3Cell.value = null;
                                 hcpCell.value = (player.isFemale && femaleHandicap > 0) ? femaleHandicap : null;
+
+                                if (player.isKkakdugi) {
+                                    // 깍두기는 연한 주황 배경 + 진한 주황 글자로 구분 (레인합계 수식에서 제외)
+                                    for (let col = 4; col <= 12; col++) {
+                                        sheet24.getCell(r, col).fill = kkakdugiFill;
+                                    }
+                                    nameCell.font = Object.assign({}, nameCell.font || {}, {
+                                        bold: true,
+                                        color: { argb: 'FFC2410C' }
+                                    });
+                                } else {
+                                    includedRows.push(r);
+                                }
                             } else {
                                 avgCell.value = null;
                                 nameCell.value = null;
@@ -3368,6 +3417,7 @@
                                 g2Cell.value = null;
                                 g3Cell.value = null;
                                 hcpCell.value = null;
+                                includedRows.push(r);
                             }
 
                             // 행별 합계·평균·▲▼ 수식이 비어있으면 자동 보완 (기존 수식이 있으면 그대로 유지)
@@ -3382,7 +3432,7 @@
                             }
                         }
 
-                        // 레인 합계 행 (11, 15, 19, 23, 27, 31, 35, 39)
+                        // 레인 합계 행 (11, 15, 19, 23, 27, 31, 35, 39) - 깍두기 행은 SUM에서 자동 제외
                         const sumLabelCell = sheet24.getCell(sumRow, 4);
                         if (!sumLabelCell.value) sumLabelCell.value = '레인합계';
                         const sumCols = [
@@ -3394,9 +3444,12 @@
                         ];
                         sumCols.forEach(([colIdx, colLet]) => {
                             const c = sheet24.getCell(sumRow, colIdx);
-                            if (!(c.value && typeof c.value === 'object' && 'formula' in c.value)) {
-                                c.value = { formula: `SUM(${colLet}${startRow}:${colLet}${startRow + 2})` };
-                            }
+                            const sumFormula = includedRows.length === 3
+                                ? `SUM(${colLet}${startRow}:${colLet}${startRow + 2})`
+                                : (includedRows.length > 0
+                                    ? `SUM(${includedRows.map(rr => `${colLet}${rr}`).join(',')})`
+                                    : '0');
+                            c.value = { formula: sumFormula };
                         });
                     }
 
