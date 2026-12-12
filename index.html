@@ -802,7 +802,7 @@
                     </div>
                     <div>
                         <label for="numLanesInput" class="form-label">사용할 레인 개수</label>
-                        <input type="number" id="numLanesInput" min="2" max="20" value="6" class="form-input">
+                        <input type="number" id="numLanesInput" min="2" max="20" value="8" class="form-input">
                     </div>
                 </div>
 
@@ -821,7 +821,7 @@
                 </div>
 
                 <div>
-                    <label for="templateFile" class="form-label">📊 집계시트 양식(.xlsx) <span style="color:#64748b;font-weight:500;">(선택 · 수식유지)</span></label>
+                    <label for="templateFile" class="form-label">📊 정기전 집계표(.xlsx) <span style="color:#64748b;font-weight:500;">(양식·서식 100% 유지)</span></label>
                     <input type="file" id="templateFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="file-input">
                 </div>
             </div>
@@ -3291,7 +3291,7 @@
 
             const templateFile = document.getElementById('templateFile').files[0];
             if (!templateFile) {
-                showToast('왼쪽 사이드바에서 집계시트 양식(.xlsx) 파일을 먼저 첨부해 주세요!', 'warning');
+                showToast('왼쪽 사이드바에서 정기전 집계표(.xlsx) 양식 파일을 먼저 첨부해 주세요!', 'warning');
                 return;
             }
 
@@ -3302,58 +3302,170 @@
                 const workbook = new ExcelJS.Workbook();
                 await workbook.xlsx.load(buffer);
 
-                // '★★집계★★' 시트 찾기 (없으면 첫 번째 시트 사용)
-                const sheet = workbook.getWorksheet('★★집계★★') || workbook.worksheets[0];
-                if (!sheet) {
-                    showToast('시트를 찾을 수 없습니다.', 'warning');
-                    return;
-                }
-
-                // 날짜 자동 업데이트 (H5 셀이 비어있거나 '년' 포함 시)
                 const today = new Date();
-                const dateCell = sheet.getCell('H5');
-                if (dateCell && typeof dateCell.value === 'string' && dateCell.value.includes('년')) {
-                    dateCell.value = `${today.getFullYear()}년 ${String(today.getMonth() + 1).padStart(2, '0')}월 ${String(today.getDate()).padStart(2, '0')}일`;
-                }
+                const yyyy = today.getFullYear();
+                const mm = String(today.getMonth() + 1).padStart(2, '0');
+                const dd = String(today.getDate()).padStart(2, '0');
 
-                // 각 레인별 5행 블록(7~10, 12~15, 17~20...)에 팀명(B열/K열), 이름(D열), 에버(C열-수식 없을 때만), 여성핸디(H열) 입력
-                const teamLabels = ['A팀', 'B팀', 'C팀'];
-                res.lanes.forEach((lane, laneIdx) => {
-                    const startRow = 7 + laneIdx * 5;
-                    const sumRow = startRow + 4;
-                    const teamLabel = (lane.length > 0 && teamLabels[lane[0].teamIdx]) ? teamLabels[lane[0].teamIdx] : '';
+                // 1) '2팀(홀짝24)기본' 시트 우선 탐색 (사용자 실제 양식)
+                const sheet24 = workbook.getWorksheet('2팀(홀짝24)기본')
+                    || workbook.worksheets.find(ws => ws.name.includes('홀짝') || ws.name.includes('기본'));
 
-                    // B열 레인 헤더 및 레인합계 행 K열(팀구분) 업데이트 -> 하단 팀별 합계표 SUMIFS 자동 연동
-                    if (teamLabel) {
-                        sheet.getCell(startRow, 2).value = `${teamLabel}\n[레인 ${laneIdx + 1}]`;
-                        sheet.getCell(sumRow, 11).value = teamLabel;
-                    }
+                if (sheet24) {
+                    // 날짜 업데이트 (I6)
+                    const dateCell = sheet24.getCell('I6');
+                    dateCell.value = `${yyyy} 년 ${mm} 월 ${dd} 일`;
 
-                    for (let slot = 0; slot < 4; slot++) {
-                        const rowNum = startRow + slot;
-                        const player = lane[slot];
-                        const avgCell = sheet.getCell(rowNum, 3);  // C열: 에버
-                        const nameCell = sheet.getCell(rowNum, 4); // D열: 이름
-                        const hcpCell = sheet.getCell(rowNum, 8);  // H열: 핸디
-                        const teamTagCell = sheet.getCell(rowNum, 11); // K열: 팀구분
+                    const teamCodes = ['A', 'B', 'C'];
+                    const maxLanesInSheet = 8; // C8:C39 (8개 레인 × 4행 = 32행, 레인당 3명 + 합계 1행)
+                    const teamASumRows = [];
+                    const teamBSumRows = [];
+                    let overflowPlayers = 0;
 
-                        const avgHasFormula = avgCell.value && typeof avgCell.value === 'object' && 'formula' in avgCell.value;
+                    for (let laneIdx = 0; laneIdx < maxLanesInSheet; laneIdx++) {
+                        const startRow = 8 + laneIdx * 4; // 8, 12, 16, 20, 24, 28, 32, 36
+                        const sumRow = startRow + 3;      // 11, 15, 19, 23, 27, 31, 35, 39
+                        const lane = res.lanes[laneIdx] || [];
+                        const teamIdx = lane.length > 0 ? lane[0].teamIdx : (laneIdx % 2);
+                        const teamCode = teamCodes[teamIdx] || 'A';
 
-                        if (player) {
-                            nameCell.value = player.cleanName; // W 제거한 순수 이름
-                            if (!avgHasFormula) {
-                                avgCell.value = Math.round(player.score);
-                            }
-                            hcpCell.value = (player.isFemale && femaleHandicap > 0) ? femaleHandicap : null;
-                            teamTagCell.value = teamLabels[player.teamIdx] || '';
-                        } else {
-                            nameCell.value = null;
-                            if (!avgHasFormula) avgCell.value = null;
-                            hcpCell.value = null;
-                            teamTagCell.value = null;
+                        if (teamIdx === 0) teamASumRows.push(sumRow);
+                        else if (teamIdx === 1) teamBSumRows.push(sumRow);
+
+                        // C열 레인 표기 (A\n[1], B\n[2] ...)
+                        sheet24.getCell(startRow, 3).value = `${teamCode}\n[${laneIdx + 1}]`;
+
+                        if (lane.length > 3) {
+                            overflowPlayers += (lane.length - 3);
                         }
+
+                        // 선수 3명 입력 (D:에버, E:이름, F:1st, G:2nd, H:3rd, I:핸디, J:합계, K:평균, L:▲▼)
+                        for (let slot = 0; slot < 3; slot++) {
+                            const r = startRow + slot;
+                            const player = lane[slot];
+
+                            const avgCell = sheet24.getCell(r, 4);  // D열: 에버
+                            const nameCell = sheet24.getCell(r, 5); // E열: 이름
+                            const g1Cell = sheet24.getCell(r, 6);   // F열: 1st
+                            const g2Cell = sheet24.getCell(r, 7);   // G열: 2nd
+                            const g3Cell = sheet24.getCell(r, 8);   // H열: 3rd
+                            const hcpCell = sheet24.getCell(r, 9);  // I열: 핸디
+                            const totCell = sheet24.getCell(r, 10); // J열: 합계
+                            const pAvgCell = sheet24.getCell(r, 11);// K열: 평균
+                            const diffCell = sheet24.getCell(r, 12);// L열: ▲▼
+
+                            if (player) {
+                                avgCell.value = Math.round(player.score);
+                                nameCell.value = player.cleanName;
+                                g1Cell.value = null;
+                                g2Cell.value = null;
+                                g3Cell.value = null;
+                                hcpCell.value = (player.isFemale && femaleHandicap > 0) ? femaleHandicap : null;
+                            } else {
+                                avgCell.value = null;
+                                nameCell.value = null;
+                                g1Cell.value = null;
+                                g2Cell.value = null;
+                                g3Cell.value = null;
+                                hcpCell.value = null;
+                            }
+
+                            // 행별 합계·평균·▲▼ 수식이 비어있으면 자동 보완 (기존 수식이 있으면 그대로 유지)
+                            if (!(totCell.value && typeof totCell.value === 'object' && 'formula' in totCell.value)) {
+                                totCell.value = { formula: `IF(E${r}="","",SUM(F${r}:I${r}))` };
+                            }
+                            if (!(pAvgCell.value && typeof pAvgCell.value === 'object' && 'formula' in pAvgCell.value)) {
+                                pAvgCell.value = { formula: `IF(E${r}="","",ROUND(J${r}/3,0))` };
+                            }
+                            if (!(diffCell.value && typeof diffCell.value === 'object' && 'formula' in diffCell.value)) {
+                                diffCell.value = { formula: `IF(E${r}="","",K${r}-D${r})` };
+                            }
+                        }
+
+                        // 레인 합계 행 (11, 15, 19, 23, 27, 31, 35, 39)
+                        const sumLabelCell = sheet24.getCell(sumRow, 4);
+                        if (!sumLabelCell.value) sumLabelCell.value = '레인합계';
+                        const sumCols = [
+                            [6, 'F'], // 1st
+                            [7, 'G'], // 2nd
+                            [8, 'H'], // 3rd
+                            [9, 'I'], // 핸디
+                            [10, 'J'] // 합계
+                        ];
+                        sumCols.forEach(([colIdx, colLet]) => {
+                            const c = sheet24.getCell(sumRow, colIdx);
+                            if (!(c.value && typeof c.value === 'object' && 'formula' in c.value)) {
+                                c.value = { formula: `SUM(${colLet}${startRow}:${colLet}${startRow + 2})` };
+                            }
+                        });
                     }
-                });
+
+                    // 우측 '팀별 합계표'(Q14:R26) 수식을 실제 배정된 A팀/B팀 레인 행에 맞춰 자동 동기화
+                    const joinRefs = (colLet, rows) => rows.length > 0 ? rows.map(r => `${colLet}${r}`).join(',') : '0';
+                    if (teamASumRows.length > 0) {
+                        sheet24.getCell('Q14').value = { formula: `SUM(${joinRefs('I', teamASumRows)})` };
+                        sheet24.getCell('Q16').value = { formula: `SUM(Q14,${joinRefs('F', teamASumRows)})` };
+                        sheet24.getCell('Q20').value = { formula: `SUM(${joinRefs('G', teamASumRows)})` };
+                        sheet24.getCell('Q24').value = { formula: `SUM(${joinRefs('H', teamASumRows)})` };
+                    }
+                    if (teamBSumRows.length > 0) {
+                        sheet24.getCell('R14').value = { formula: `SUM(${joinRefs('I', teamBSumRows)})` };
+                        sheet24.getCell('R16').value = { formula: `SUM(R14,${joinRefs('F', teamBSumRows)})` };
+                        sheet24.getCell('R20').value = { formula: `SUM(${joinRefs('G', teamBSumRows)})` };
+                        sheet24.getCell('R24').value = { formula: `SUM(${joinRefs('H', teamBSumRows)})` };
+                    }
+
+                    if (overflowPlayers > 0) {
+                        showToast(`⚠️ '2팀(홀짝24)기본' 시트는 레인당 3명(총 24명) 양식입니다. 레인 수를 8로 설정해 주세요!`, 'warning');
+                    }
+                } else {
+                    // 2) 기존 테스트 양식('★★집계★★' 등) 호환 폴백
+                    const sheet = workbook.getWorksheet('★★집계★★') || workbook.worksheets[0];
+                    if (!sheet) {
+                        showToast('시트를 찾을 수 없습니다.', 'warning');
+                        return;
+                    }
+
+                    const dateCell = sheet.getCell('H5');
+                    if (dateCell && typeof dateCell.value === 'string' && dateCell.value.includes('년')) {
+                        dateCell.value = `${yyyy}년 ${mm}월 ${dd}일`;
+                    }
+
+                    const teamLabels = ['A팀', 'B팀', 'C팀'];
+                    res.lanes.forEach((lane, laneIdx) => {
+                        const startRow = 7 + laneIdx * 5;
+                        const sumRow = startRow + 4;
+                        const teamLabel = (lane.length > 0 && teamLabels[lane[0].teamIdx]) ? teamLabels[lane[0].teamIdx] : '';
+
+                        if (teamLabel) {
+                            sheet.getCell(startRow, 2).value = `${teamLabel}\n[레인 ${laneIdx + 1}]`;
+                            sheet.getCell(sumRow, 11).value = teamLabel;
+                        }
+
+                        for (let slot = 0; slot < 4; slot++) {
+                            const rowNum = startRow + slot;
+                            const player = lane[slot];
+                            const avgCell = sheet.getCell(rowNum, 3);
+                            const nameCell = sheet.getCell(rowNum, 4);
+                            const hcpCell = sheet.getCell(rowNum, 8);
+                            const teamTagCell = sheet.getCell(rowNum, 11);
+
+                            const avgHasFormula = avgCell.value && typeof avgCell.value === 'object' && 'formula' in avgCell.value;
+
+                            if (player) {
+                                nameCell.value = player.cleanName;
+                                if (!avgHasFormula) avgCell.value = Math.round(player.score);
+                                hcpCell.value = (player.isFemale && femaleHandicap > 0) ? femaleHandicap : null;
+                                teamTagCell.value = teamLabels[player.teamIdx] || '';
+                            } else {
+                                nameCell.value = null;
+                                if (!avgHasFormula) avgCell.value = null;
+                                hcpCell.value = null;
+                                teamTagCell.value = null;
+                            }
+                        }
+                    });
+                }
 
                 const outBuffer = await workbook.xlsx.writeBuffer();
                 const blob = new Blob([outBuffer], {
@@ -3362,13 +3474,13 @@
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = `곰탱이BC_집계시트_${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}.xlsx`;
+                a.download = `곰탱이BC_정기전집계표_${yyyy}${mm}${dd}.xlsx`;
                 document.body.appendChild(a);
                 a.click();
                 document.body.removeChild(a);
                 URL.revokeObjectURL(url);
 
-                showToast('📊 수식이 유지된 집계시트(.xlsx)가 다운로드되었습니다!', 'success');
+                showToast('📊 기존 양식과 수식이 그대로 유지된 집계표(.xlsx)가 다운로드되었습니다!', 'success');
             } catch (err) {
                 console.error(err);
                 showToast('집계시트 생성 중 오류가 발생했습니다: ' + err.message, 'warning');
