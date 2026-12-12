@@ -801,23 +801,35 @@
                         <input type="number" id="numTeams" min="2" max="3" value="2" class="form-input">
                     </div>
                     <div>
-                        <label for="numLanesInput" class="form-label">사용할 레인 개수</label>
-                        <input type="number" id="numLanesInput" min="2" max="20" value="8" class="form-input">
+                        <label for="femaleHandicapInput" class="form-label">🎀 여성 핸디 (점)</label>
+                        <input type="number" id="femaleHandicapInput" min="0" max="100" value="35" class="form-input">
                     </div>
                 </div>
 
-                <div class="form-grid-2">
-                    <div>
-                        <label for="laneStrategy" class="form-label">레인 배정 방식</label>
-                        <select id="laneStrategy" class="form-select">
-                            <option value="cross">지그재그 교차</option>
-                            <option value="group">팀별 연속 배정</option>
-                        </select>
+                <div>
+                    <div class="flex-between" style="margin-bottom:6px;">
+                        <span class="form-label" style="margin:0;">🎳 사용 레인 범위 (1~16번)</span>
+                        <span id="laneRangeSummary" style="font-size:11px;font-weight:700;color:#2563eb;">총 8레인 (1~8번)</span>
                     </div>
-                    <div>
-                        <label for="femaleHandicapInput" class="form-label">🎀 여성 핸디 (점)</label>
-                        <input type="number" id="femaleHandicapInput" min="0" max="100" value="45" class="form-input">
+                    <div class="form-grid-2">
+                        <div>
+                            <input type="number" id="startLaneInput" min="1" max="16" value="1" class="form-input" placeholder="시작 레인">
+                        </div>
+                        <div>
+                            <input type="number" id="endLaneInput" min="1" max="16" value="8" class="form-input" placeholder="끝 레인">
+                        </div>
                     </div>
+                    <div id="laneCapacityHint" style="font-size:11px;color:#64748b;margin-top:4px;line-height:1.4;">
+                        💡 레인당 3명 기준 최대 24명 배정 (남는 빈 레인은 집계표에서 자동 숨김)
+                    </div>
+                </div>
+
+                <div>
+                    <label for="laneStrategy" class="form-label">레인 배정 방식</label>
+                    <select id="laneStrategy" class="form-select">
+                        <option value="cross">지그재그 교차 (팀1-팀2-팀1-팀2...)</option>
+                        <option value="group">팀별 연속 배정 (팀1-팀1-팀2-팀2...)</option>
+                    </select>
                 </div>
 
                 <div>
@@ -1424,6 +1436,42 @@
             }
         }
 
+        function getSelectedLaneNumbers() {
+            let startLane = parseInt(document.getElementById('startLaneInput').value, 10);
+            let endLane = parseInt(document.getElementById('endLaneInput').value, 10);
+            if (isNaN(startLane)) startLane = 1;
+            if (isNaN(endLane)) endLane = 8;
+            startLane = Math.min(16, Math.max(1, startLane));
+            endLane = Math.min(16, Math.max(1, endLane));
+            if (startLane > endLane) {
+                const tmp = startLane;
+                startLane = endLane;
+                endLane = tmp;
+            }
+            const laneNumbers = [];
+            for (let n = startLane; n <= endLane; n++) laneNumbers.push(n);
+            return { startLane, endLane, laneNumbers };
+        }
+
+        function updateLaneRangeSummary() {
+            const { startLane, endLane, laneNumbers } = getSelectedLaneNumbers();
+            const count = laneNumbers.length;
+            const summaryEl = document.getElementById('laneRangeSummary');
+            const hintEl = document.getElementById('laneCapacityHint');
+            if (summaryEl) {
+                summaryEl.textContent = `총 ${count}레인 (${startLane}~${endLane}번)`;
+            }
+            if (hintEl) {
+                const maxBy3 = count * 3;
+                if (appState.lastAttendees && appState.lastAttendees.length > maxBy3) {
+                    const needed = Math.ceil(appState.lastAttendees.length / 3);
+                    hintEl.innerHTML = `<span style="color:#d97706;font-weight:700;">⚠️ 현재 ${appState.lastAttendees.length}명 → 레인당 3명 기준 최소 ${needed}레인 필요</span>`;
+                } else {
+                    hintEl.textContent = `💡 레인당 3명 기준 최대 ${maxBy3}명 배정 (남는 빈 레인은 집계표에서 자동 숨김)`;
+                }
+            }
+        }
+
         /* =====================================================================
          * 5. 핵심 원본 로직 (100% 보존: 엑셀 파싱, 인원 조정, 1,000회 밸런싱, 레인 배정)
          * ===================================================================== */
@@ -1632,9 +1680,11 @@
             numTeams = Math.min(3, Math.max(2, numTeams));
             document.getElementById('numTeams').value = numTeams;
 
-            let numLanes = parseInt(document.getElementById('numLanesInput').value, 10) || 6;
-            numLanes = Math.min(20, Math.max(2, numLanes));
-            document.getElementById('numLanesInput').value = numLanes;
+            const { startLane, endLane, laneNumbers } = getSelectedLaneNumbers();
+            document.getElementById('startLaneInput').value = startLane;
+            document.getElementById('endLaneInput').value = endLane;
+            const numLanes = laneNumbers.length;
+            updateLaneRangeSummary();
 
             const laneStrategy = document.getElementById('laneStrategy').value;
 
@@ -1790,7 +1840,7 @@
                         targetLaneIdx = i;
                     }
                 }
-                m.assignedLane = targetLaneIdx + 1;
+                m.assignedLane = laneNumbers[targetLaneIdx];
                 lanes[targetLaneIdx].push({
                     label: `[깍두기] ${m.rawName}`,
                     rawName: m.rawName,
@@ -1805,6 +1855,7 @@
             appState.currentResult = {
                 teams: bestTeams,
                 lanes,
+                laneNumbers,
                 excluded,
                 numTeams,
                 numLanes,
@@ -3247,7 +3298,7 @@
                 card.className = 'lane-card';
                 card.innerHTML = `
                     <div class="lane-head">
-                        <span>🎳 레인 ${idx + 1}</span>
+                        <span>🎳 레인 ${(res.laneNumbers && res.laneNumbers[idx]) || (idx + 1)}</span>
                         <span style="font-size:11px;color:#64748b;background:#fff;padding:2px 8px;border-radius:999px;border:1px solid #e2e8f0;">${lane.length}명</span>
                     </div>
                     <ul class="lane-list">${itemsHtml}</ul>
@@ -3286,7 +3337,8 @@
             lines.push('');
             lines.push('=== 🎳 레인 배정 결과 ===');
             res.lanes.forEach((lane, idx) => {
-                lines.push(`• 레인 ${idx + 1} (${lane.length}명): ${lane.map(p => p.label).join(', ')}`);
+                const lNo = (res.laneNumbers && res.laneNumbers[idx]) || (idx + 1);
+                lines.push(`• 레인 ${lNo} (${lane.length}명): ${lane.map(p => p.label).join(', ')}`);
             });
             lines.push('');
             lines.push('모두 즐거운 볼링 치세요! 스트라이크 가즈아~! 🔥');
@@ -3353,12 +3405,48 @@
                     const teamBSumRows = [];
                     let overflowPlayers = 0;
 
-                    const kkakdugiFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFEDD5' } };
+                    // 원본 시트에 중복 누적된 조건부 서식 제거 (전체 주황색 번짐 및 200 이상 기울임 원인 제거)
+                    if (typeof sheet24.removeConditionalFormatting === 'function') {
+                        sheet24.removeConditionalFormatting();
+                    }
+                    if (Array.isArray(sheet24.conditionalFormattings)) {
+                        sheet24.conditionalFormattings.length = 0;
+                    }
+
+                    const noFill = { type: 'pattern', pattern: 'none' };
+                    const makeBoldFont = (baseFont, colorArgb = 'FF000000') => ({
+                        name: (baseFont && baseFont.name) || '맑은 고딕',
+                        size: (baseFont && baseFont.size) || 18,
+                        bold: true,
+                        italic: false,
+                        color: { argb: colorArgb }
+                    });
+
+                    const activeLaneCount = Math.min(res.lanes.length, maxLanesInSheet);
 
                     for (let laneIdx = 0; laneIdx < maxLanesInSheet; laneIdx++) {
                         const startRow = 8 + laneIdx * 4; // 8, 12, 16, 20, 24, 28, 32, 36
                         const sumRow = startRow + 3;      // 11, 15, 19, 23, 27, 31, 35, 39
+
+                        // 사용하지 않는 남는 빈 레인은 값 초기화 후 행 숨김 처리
+                        if (laneIdx >= activeLaneCount) {
+                            sheet24.getCell(startRow, 3).value = null;
+                            for (let r = startRow; r <= sumRow; r++) {
+                                for (let col = 4; col <= 12; col++) {
+                                    sheet24.getCell(r, col).value = null;
+                                }
+                                sheet24.getRow(r).hidden = true;
+                            }
+                            continue;
+                        }
+
+                        // 사용 레인은 행 숨김 해제
+                        for (let r = startRow; r <= sumRow; r++) {
+                            sheet24.getRow(r).hidden = false;
+                        }
+
                         const lane = res.lanes[laneIdx] || [];
+                        const laneNo = (res.laneNumbers && res.laneNumbers[laneIdx]) || (laneIdx + 1);
                         const firstTeamPlayer = lane.find(p => !p.isKkakdugi && p.teamIdx >= 0);
                         const teamIdx = firstTeamPlayer ? firstTeamPlayer.teamIdx : (laneIdx % 2);
                         const teamCode = teamCodes[teamIdx] || 'A';
@@ -3366,8 +3454,8 @@
                         if (teamIdx === 0) teamASumRows.push(sumRow);
                         else if (teamIdx === 1) teamBSumRows.push(sumRow);
 
-                        // C열 레인 표기 (A\n[1], B\n[2] ...)
-                        sheet24.getCell(startRow, 3).value = `${teamCode}\n[${laneIdx + 1}]`;
+                        // C열 레인 표기 (실제 선택된 레인 번호 반영: A\n[3], B\n[4] ...)
+                        sheet24.getCell(startRow, 3).value = `${teamCode}\n[${laneNo}]`;
 
                         if (lane.length > 3) {
                             overflowPlayers += (lane.length - 3);
@@ -3380,6 +3468,13 @@
                             const r = startRow + slot;
                             const player = lane[slot];
 
+                            // 배경색(주황 번짐) 초기화 및 모든 점수/이름 셀 굵게·기울임 없음·검은색 기본 적용
+                            for (let col = 4; col <= 12; col++) {
+                                const cell = sheet24.getCell(r, col);
+                                cell.fill = noFill;
+                                cell.font = makeBoldFont(cell.font, 'FF000000');
+                            }
+
                             const avgCell = sheet24.getCell(r, 4);  // D열: 에버
                             const nameCell = sheet24.getCell(r, 5); // E열: 이름
                             const g1Cell = sheet24.getCell(r, 6);   // F열: 1st
@@ -3390,6 +3485,17 @@
                             const pAvgCell = sheet24.getCell(r, 11);// K열: 평균
                             const diffCell = sheet24.getCell(r, 12);// L열: ▲▼
 
+                            // 표시 형식: 200 이상 빨간색(기울임 없음)은 에버·1~3게임·평균에만 적용, 이름·핸디·합계는 검은색 고정
+                            avgCell.numFmt = '[Red][>=200]#,##0;General';
+                            nameCell.numFmt = 'General';
+                            g1Cell.numFmt = '[Red][>=200]#,##0;General';
+                            g2Cell.numFmt = '[Red][>=200]#,##0;General';
+                            g3Cell.numFmt = '[Red][>=200]#,##0;General';
+                            hcpCell.numFmt = 'General';
+                            totCell.numFmt = 'General';
+                            pAvgCell.numFmt = '[Red][>=200]#,##0;General';
+                            diffCell.numFmt = '[Red][<0]#,##0;General';
+
                             if (player) {
                                 avgCell.value = Math.round(player.score);
                                 nameCell.value = player.cleanName; // 깍두기도 순수 이름만 입력
@@ -3399,14 +3505,8 @@
                                 hcpCell.value = (player.isFemale && femaleHandicap > 0) ? femaleHandicap : null;
 
                                 if (player.isKkakdugi) {
-                                    // 깍두기는 연한 주황 배경 + 진한 주황 글자로 구분 (레인합계 수식에서 제외)
-                                    for (let col = 4; col <= 12; col++) {
-                                        sheet24.getCell(r, col).fill = kkakdugiFill;
-                                    }
-                                    nameCell.font = Object.assign({}, nameCell.font || {}, {
-                                        bold: true,
-                                        color: { argb: 'FFC2410C' }
-                                    });
+                                    // 깍두기는 이름 글자만 주황색으로 표시 (배경색 없음, 레인합계 수식에서 제외)
+                                    nameCell.font = makeBoldFont(nameCell.font, 'FFEA580C');
                                 } else {
                                     includedRows.push(r);
                                 }
@@ -3420,7 +3520,7 @@
                                 includedRows.push(r);
                             }
 
-                            // 행별 합계·평균·▲▼ 수식이 비어있으면 자동 보완 (기존 수식이 있으면 그대로 유지)
+                            // 행별 합계·평균·▲▼ 수식 (기존 수식이 있으면 유지, 없으면 보완)
                             if (!(totCell.value && typeof totCell.value === 'object' && 'formula' in totCell.value)) {
                                 totCell.value = { formula: `IF(E${r}="","",SUM(F${r}:I${r}))` };
                             }
@@ -3432,15 +3532,23 @@
                             }
                         }
 
-                        // 레인 합계 행 (11, 15, 19, 23, 27, 31, 35, 39) - 깍두기 행은 SUM에서 자동 제외
+                        // 레인 합계 행 (11, 15, 19, 23, 27, 31, 35, 39)
+                        // 배경 초기화 + 검은색 굵게 고정 + 합계의 합계(J열)는 비워둠
+                        for (let col = 4; col <= 12; col++) {
+                            const sc = sheet24.getCell(sumRow, col);
+                            sc.fill = noFill;
+                            sc.font = makeBoldFont(sc.font, 'FF000000');
+                            sc.numFmt = 'General';
+                        }
+
                         const sumLabelCell = sheet24.getCell(sumRow, 4);
                         if (!sumLabelCell.value) sumLabelCell.value = '레인합계';
+
                         const sumCols = [
                             [6, 'F'], // 1st
                             [7, 'G'], // 2nd
                             [8, 'H'], // 3rd
-                            [9, 'I'], // 핸디
-                            [10, 'J'] // 합계
+                            [9, 'I']  // 핸디
                         ];
                         sumCols.forEach(([colIdx, colLet]) => {
                             const c = sheet24.getCell(sumRow, colIdx);
@@ -3451,6 +3559,11 @@
                                     : '0');
                             c.value = { formula: sumFormula };
                         });
+
+                        // 합계의 합계(J열) 및 K, L열은 비움
+                        sheet24.getCell(sumRow, 10).value = null;
+                        sheet24.getCell(sumRow, 11).value = null;
+                        sheet24.getCell(sumRow, 12).value = null;
                     }
 
                     // 우측 '팀별 합계표'(Q14:R26) 수식을 실제 배정된 A팀/B팀 레인 행에 맞춰 자동 동기화
@@ -3469,7 +3582,7 @@
                     }
 
                     if (overflowPlayers > 0) {
-                        showToast(`⚠️ '2팀(홀짝24)기본' 시트는 레인당 3명(총 24명) 양식입니다. 레인 수를 8로 설정해 주세요!`, 'warning');
+                        showToast(`⚠️ '2팀(홀짝24)기본' 시트는 레인당 3명 양식입니다. 인원에 맞게 레인 범위를 넓혀 주세요!`, 'warning');
                     }
                 } else {
                     // 2) 기존 테스트 양식('★★집계★★' 등) 호환 폴백
@@ -3546,6 +3659,9 @@
         document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('sampleBtn').addEventListener('click', runSampleMode);
             document.getElementById('memberFile').addEventListener('change', handleFileSelect);
+            document.getElementById('startLaneInput').addEventListener('input', updateLaneRangeSummary);
+            document.getElementById('endLaneInput').addEventListener('input', updateLaneRangeSummary);
+            updateLaneRangeSummary();
             document.getElementById('soundToggleBtn').addEventListener('click', toggleSound);
             document.getElementById('startBtn').addEventListener('click', processFiles);
             document.getElementById('replaySameBtn').addEventListener('click', () => {
