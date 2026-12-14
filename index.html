@@ -827,8 +827,8 @@
                 <div>
                     <label for="laneStrategy" class="form-label">레인 배정 방식</label>
                     <select id="laneStrategy" class="form-select">
-                        <option value="cross">지그재그 교차 (팀1-팀2-팀1-팀2...)</option>
-                        <option value="group">팀별 연속 배정 (팀1-팀1-팀2-팀2...)</option>
+                        <option value="cross">지그재그 교차 (A팀-B팀-A팀-B팀...)</option>
+                        <option value="group">팀별 연속 배정 (A팀-A팀-B팀-B팀...)</option>
                     </select>
                 </div>
 
@@ -1012,9 +1012,9 @@
         };
 
         const TEAM_THEMES = [
-            { name: '팀 1', color: '#2563eb', softBg: '#eff6ff', softBorder: '#bfdbfe', text: '#1d4ed8', emoji: '🔵' },
-            { name: '팀 2', color: '#e11d48', softBg: '#fff1f2', softBorder: '#fecdd3', text: '#be123c', emoji: '🔴' },
-            { name: '팀 3', color: '#059669', softBg: '#ecfdf5', softBorder: '#a7f3d0', text: '#047857', emoji: '🟢' }
+            { name: 'A팀', code: 'A', color: '#2563eb', softBg: '#eff6ff', softBorder: '#bfdbfe', text: '#1d4ed8', emoji: '🔵' },
+            { name: 'B팀', code: 'B', color: '#e11d48', softBg: '#fff1f2', softBorder: '#fecdd3', text: '#be123c', emoji: '🔴' },
+            { name: 'C팀', code: 'C', color: '#059669', softBg: '#ecfdf5', softBorder: '#a7f3d0', text: '#047857', emoji: '🟢' }
         ];
 
         const appState = {
@@ -1814,7 +1814,7 @@
 
             bestTeams.forEach((team, tIdx) => {
                 const players = shuffleArray(team.members.map(m => ({
-                    label: `[팀${tIdx + 1}] ${m.rawName}`,
+                    label: `[${TEAM_THEMES[tIdx].name}] ${m.rawName}`,
                     rawName: m.rawName,
                     cleanName: m.cleanName,
                     isFemale: m.isFemale,
@@ -2371,7 +2371,7 @@
                         ctx.font = `900 ${fontSize}px sans-serif`;
                         ctx.textAlign = 'center';
                         ctx.textBaseline = 'middle';
-                        ctx.fillText(`팀${r.teamIdx + 1}`, flagBaseX + 1 + curW / 2, ly + waveY + 0.5);
+                        ctx.fillText(`${TEAM_THEMES[r.teamIdx].name}`, flagBaseX + 1 + curW / 2, ly + waveY + 0.5);
                     }
                 }
                 ctx.restore();
@@ -2604,7 +2604,7 @@
                 octx.fill();
                 octx.stroke();
                 octx.fillStyle = theme.color;
-                octx.fillText(`팀${slot.teamIdx + 1}`, x, bottomY + 25);
+                octx.fillText(`${TEAM_THEMES[slot.teamIdx].name}`, x, bottomY + 25);
             }
             st.staticCache = off;
             st.boxW = boxW;
@@ -2731,7 +2731,7 @@
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'middle';
                     ctx.fillStyle = '#ffffff';
-                    ctx.fillText(`팀${p.item.teamIdx + 1}`, ex, bottomY + 25);
+                    ctx.fillText(`${TEAM_THEMES[p.item.teamIdx].name}`, ex, bottomY + 25);
                 }
                 ctx.restore();
             }
@@ -3297,7 +3297,7 @@
                         const theme = TEAM_THEMES[p.teamIdx];
                         return `
                             <li class="lane-item">
-                                <span class="lane-tag" style="background:${theme.softBg};color:${theme.text};">팀${p.teamIdx + 1}</span>
+                                <span class="lane-tag" style="background:${theme.softBg};color:${theme.text};">${theme.name}</span>
                                 <span>${p.rawName}</span>
                             </li>
                         `;
@@ -3335,7 +3335,7 @@
             res.teams.forEach((team, idx) => {
                 const avg = team.members.length > 0 ? (team.sum / team.members.length).toFixed(2) : '0.00';
                 const names = team.members.map(m => m.rawName).join(', ');
-                lines.push(`${TEAM_THEMES[idx].emoji} [팀 ${idx + 1}] (${team.members.length}명 / 여성 ${team.f_count}명 / 평균 ${avg})`);
+                lines.push(`${TEAM_THEMES[idx].emoji} [${TEAM_THEMES[idx].name}] (${team.members.length}명 / 여성 ${team.f_count}명 / 평균 ${avg})`);
                 lines.push(`👉 ${names}`);
             });
 
@@ -3448,7 +3448,8 @@
                         if (laneIdx >= activeLaneCount) {
                             sheet24.getCell(startRow, 3).value = null;
                             for (let r = startRow; r <= sumRow; r++) {
-                                sheet24.getCell(r, 3).fill = noFill;
+                                const cCell = sheet24.getCell(r, 3);
+                                cCell.style = Object.assign({}, cCell.style, { fill: { type: 'pattern', pattern: 'none' } });
                                 for (let col = 4; col <= 12; col++) {
                                     sheet24.getCell(r, col).value = null;
                                 }
@@ -3471,11 +3472,18 @@
                         if (teamIdx === 0) teamASumRows.push(sumRow);
                         else if (teamIdx === 1) teamBSumRows.push(sumRow);
 
-                        // C열 레인 표기 및 배정 팀에 맞춘 배경색 자동 적용 (지그재그/팀별 연속 배정 모두 대응)
-                        const laneFill = teamLaneFills[teamIdx] || teamLaneFills[0];
+                        // C열 레인 표기 및 배정 팀에 맞춘 배경색 자동 적용 (스타일 객체 복제로 공유 스타일 덮어쓰기 방지)
+                        const baseFill = teamLaneFills[teamIdx] || teamLaneFills[0];
                         sheet24.getCell(startRow, 3).value = `${teamCode}\n[${laneNo}]`;
                         for (let r = startRow; r <= sumRow; r++) {
-                            sheet24.getCell(r, 3).fill = laneFill;
+                            const cCell = sheet24.getCell(r, 3);
+                            cCell.style = Object.assign({}, cCell.style, {
+                                fill: {
+                                    type: 'pattern',
+                                    pattern: 'solid',
+                                    fgColor: { argb: baseFill.fgColor.argb }
+                                }
+                            });
                         }
 
                         if (lane.length > 3) {
